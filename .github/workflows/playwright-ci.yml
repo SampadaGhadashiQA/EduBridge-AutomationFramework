@@ -1,0 +1,216 @@
+name: Playwright CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validation:
+    name: Validate code and Moodle API
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TEST_ENV: qa
+      BASE_URL: ${{ secrets.MOODLE_BASE_URL }}
+      API_URL: ${{ secrets.MOODLE_API_URL }}
+      TOKEN_URL: ${{ secrets.MOODLE_TOKEN_URL }}
+      ADMIN_TOKEN: ${{ secrets.MOODLE_ADMIN_TOKEN }}
+      ADMIN_USERNAME: ${{ secrets.MOODLE_ADMIN_USERNAME }}
+      MANAGER_USERNAME: ${{ secrets.MOODLE_MANAGER_USERNAME }}
+      TEACHER_USERNAME: ${{ secrets.MOODLE_TEACHER_USERNAME }}
+      STUDENT_USERNAME: ${{ secrets.MOODLE_STUDENT_USERNAME }}
+      MOODLE_PASSWORD: ${{ secrets.MOODLE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run type-check
+
+      - name: Check required Moodle configuration
+        shell: bash
+        run: |
+          for name in BASE_URL API_URL TOKEN_URL ADMIN_TOKEN ADMIN_USERNAME MANAGER_USERNAME TEACHER_USERNAME STUDENT_USERNAME MOODLE_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Required Moodle configuration is missing (expected the corresponding MOODLE_* repository secret)."
+              exit 1
+            fi
+          done
+
+      - name: Run Newman API smoke collection
+        shell: bash
+        run: |
+          set -euo pipefail
+          environment_file="$(mktemp)"
+          trap 'rm -f "$environment_file"' EXIT
+          node - "$environment_file" <<'NODE'
+          const fs = require('node:fs');
+          const keys = [
+            'API_URL',
+            'TOKEN_URL',
+            'ADMIN_TOKEN',
+            'ADMIN_USERNAME',
+            'STUDENT_USERNAME',
+            'MOODLE_PASSWORD',
+          ];
+          const values = keys.map((key) => ({
+            key,
+            value: process.env[key],
+            type: 'default',
+            enabled: true,
+          }));
+          fs.writeFileSync(process.argv[2], JSON.stringify({ name: 'CI', values }));
+          NODE
+          npx newman run tests/newman/moodle-api.collection.json \
+            --environment "$environment_file" \
+            --reporters cli
+
+  ui:
+    name: UI shard ${{ matrix.shard }}/3
+    needs: validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.0-noble
+      options: --ipc=host
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      CI: 'true'
+      TEST_ENV: qa
+      BASE_URL: ${{ secrets.MOODLE_BASE_URL }}
+      API_URL: ${{ secrets.MOODLE_API_URL }}
+      TOKEN_URL: ${{ secrets.MOODLE_TOKEN_URL }}
+      ADMIN_TOKEN: ${{ secrets.MOODLE_ADMIN_TOKEN }}
+      ADMIN_USERNAME: ${{ secrets.MOODLE_ADMIN_USERNAME }}
+      MANAGER_USERNAME: ${{ secrets.MOODLE_MANAGER_USERNAME }}
+      TEACHER_USERNAME: ${{ secrets.MOODLE_TEACHER_USERNAME }}
+      STUDENT_USERNAME: ${{ secrets.MOODLE_STUDENT_USERNAME }}
+      MOODLE_PASSWORD: ${{ secrets.MOODLE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run UI tests
+        run: npx playwright test tests/ui --shard=${{ matrix.shard }}/3 --reporter=blob,allure-playwright
+
+      - name: Upload shard reports and failure artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-failure-artifacts-${{ matrix.shard }}
+          path: |
+            allure-results/
+            test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload shard blob report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ matrix.shard }}
+          path: blob-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+  ai-tests:
+    name: AI tests (${{ github.event_name == 'schedule' && 'live' || 'mock' }})
+    needs: validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.0-noble
+      options: --ipc=host
+    env:
+      AI_MODE: ${{ github.event_name == 'schedule' && 'live' || 'mock' }}
+      OPENAI_API_KEY: ${{ github.event_name == 'schedule' && secrets.OPENAI_API_KEY || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check nightly live-mode secret
+        if: github.event_name == 'schedule'
+        shell: bash
+        run: |
+          if [[ -z "$OPENAI_API_KEY" ]]; then
+            echo "::error::OPENAI_API_KEY must be configured for nightly live-mode AI tests."
+            exit 1
+          fi
+
+      - name: Detect AI test suite
+        id: detect
+        shell: bash
+        run: |
+          if [[ -d tests/ai ]] && find tests/ai -type f \( -name '*.spec.ts' -o -name '*.test.ts' \) -print -quit | grep -q .; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No AI test suite was found under tests/ai; skipping AI test execution."
+          fi
+
+      - name: Install dependencies
+        if: steps.detect.outputs.present == 'true'
+        run: npm ci
+
+      - name: Run AI tests
+        if: steps.detect.outputs.present == 'true'
+        run: npx playwright test tests/ai
+
+  merge-reports:
+    name: Merge Playwright shard reports
+    needs: [validation, ui]
+    if: ${{ always() && needs.validation.result == 'success' && needs.ui.result != 'skipped' && needs.ui.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.0-noble
+      options: --ipc=host
+    env:
+      PLAYWRIGHT_HTML_OUTPUT_DIR: reports/html-report
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download shard blob reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: blob-report-*
+          path: all-blob-reports
+          merge-multiple: true
+
+      - name: Merge reports into HTML
+        run: npx playwright merge-reports --reporter=html ./all-blob-reports
+
+      - name: Upload consolidated HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-html-report
+          path: reports/html-report/
+          if-no-files-found: warn
+          retention-days: 30

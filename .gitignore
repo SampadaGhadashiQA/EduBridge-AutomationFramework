@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+
+config/.env.qa
+
+playwright-report/
+blob-report/
+allure-results/
+test-results/
+reports/
+dist/

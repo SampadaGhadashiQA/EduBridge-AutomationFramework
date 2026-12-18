@@ -1,0 +1,207 @@
+{
+  "info": {
+    "_postman_id": "ebf1d8dd-6f43-4fd0-9607-37e0a20276af",
+    "name": "EduBridge Moodle API smoke tests",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "STUDENT_TOKEN",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Generate configured student token",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/x-www-form-urlencoded"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "{{STUDENT_USERNAME}}"
+            },
+            {
+              "key": "password",
+              "value": "{{MOODLE_PASSWORD}}"
+            },
+            {
+              "key": "service",
+              "value": "moodle_mobile_app"
+            }
+          ]
+        },
+        "url": "{{TOKEN_URL}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('Student token endpoint succeeds without exposing the token', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(typeof body.token).to.eql('string');",
+              "  pm.expect(Boolean(body.token)).to.eql(true);",
+              "});",
+              "if (typeof body.token === 'string' && body.token.length > 0) {",
+              "  pm.collectionVariables.set('STUDENT_TOKEN', body.token);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin can read course categories",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/x-www-form-urlencoded"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "wstoken",
+              "value": "{{ADMIN_TOKEN}}"
+            },
+            {
+              "key": "wsfunction",
+              "value": "core_course_get_categories"
+            },
+            {
+              "key": "moodlewsrestformat",
+              "value": "json"
+            }
+          ]
+        },
+        "url": "{{API_URL}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('Admin category response is a successful list', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(Array.isArray(body), 'Moodle error code: ' + ((body && body.errorcode) || 'none')).to.eql(true);",
+              "  pm.expect(body.length > 0).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Student site information matches configured account",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/x-www-form-urlencoded"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "wstoken",
+              "value": "{{STUDENT_TOKEN}}"
+            },
+            {
+              "key": "wsfunction",
+              "value": "core_webservice_get_site_info"
+            },
+            {
+              "key": "moodlewsrestformat",
+              "value": "json"
+            }
+          ]
+        },
+        "url": "{{API_URL}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('Student site information is valid', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(body.exception).to.eql(undefined);",
+              "  pm.expect(typeof body.sitename).to.eql('string');",
+              "  pm.expect(body.username).to.eql(pm.variables.get('STUDENT_USERNAME'));",
+              "  pm.expect(typeof body.userid).to.eql('number');",
+              "  pm.expect(Array.isArray(body.functions)).to.eql(true);",
+              "  pm.expect(body.functions.some(function (item) { return item.name === 'core_webservice_get_site_info'; })).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invalid student password is rejected",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/x-www-form-urlencoded"
+          }
+        ],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            {
+              "key": "username",
+              "value": "{{STUDENT_USERNAME}}"
+            },
+            {
+              "key": "password",
+              "value": "{{MOODLE_PASSWORD}}__invalid__newman"
+            },
+            {
+              "key": "service",
+              "value": "moodle_mobile_app"
+            }
+          ]
+        },
+        "url": "{{TOKEN_URL}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('Invalid student password is rejected without returning a token', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(typeof body.error).to.eql('string');",
+              "  pm.expect(Boolean(body.error)).to.eql(true);",
+              "  pm.expect(Boolean(body.token)).to.eql(false);",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

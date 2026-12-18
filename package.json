@@ -1,0 +1,28 @@
+{
+  "name": "EduBridge-Playwright",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "lint": "eslint --ext .ts .",
+    "type-check": "tsc --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@babel/core": "^8.1.8",
+    "@babel/eslint-parser": "^8.1.8",
+    "@babel/preset-typescript": "^8.1.8",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.62.1",
+    "@types/node": "^26.2.0",
+    "allure-commandline": "^2.46.1",
+    "allure-playwright": "^3.13.0",
+    "dotenv": "^17.4.2",
+    "eslint": "^10.17.0",
+    "newman": "^6.2.3",
+    "typescript": "^7.0.2"
+  }
+}
